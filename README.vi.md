@@ -6,7 +6,7 @@
   *Trình quản lý lịch sử clipboard nhanh, native và không phí thuê bao cho macOS.*
 
   [![macOS 14.0+](https://img.shields.io/badge/macOS-14.0%2B%20Sonoma%20%7C%20Sequoia-black?style=flat-square&logo=apple)](https://www.apple.com/macos/)
-  [![Swift 5.9+](https://img.shields.io/badge/Swift-5.9%2B-orange?style=flat-square&logo=swift)](https://swift.org)
+  [![Swift](https://img.shields.io/badge/Swift-orange?style=flat-square&logo=swift)](https://swift.org)
   [![Universal Binary](https://img.shields.io/badge/Architecture-Universal%20(Apple%20Silicon%20%7C%20Intel)-blue?style=flat-square)](https://github.com/bihv/LibrePaste)
   [![Languages](https://img.shields.io/badge/Languages-EN%20%7C%20VI-teal?style=flat-square)](LibrePaste/Resources/Localizable.xcstrings)
   [![License: MIT](https://img.shields.io/badge/License-MIT-green?style=flat-square)](LICENSE)
@@ -33,7 +33,7 @@
 - **Trình soạn thảo Rich Text & WYSIWYG**: Tích hợp sẵn editor hỗ trợ plain text, RTF, sanitized HTML và format/validate JSON ngay trong app.
 - **Quick Look tức thì**: Nhấn <kbd>Space</kbd> hoặc <kbd>P</kbd> để xem nhanh ảnh full-resolution, cấu trúc cây JSON, color swatch hex, favicon URL và thống kê word/character.
 - **Pinboard thông minh & Đổi tên Clip**: Ghim clip yêu thích, đổi alias/tên clip (<kbd>R</kbd>), phân loại theo board màu tùy chỉnh và filter theo type (Text, Link, Image, Code, Color).
-- **Tự động fetch Favicon & Preview màu sắc**: Tự động fetch favicon sắc nét cho URL, hiển thị swatch màu kèm chuyển đổi định dạng nhanh (HEX, RGB, HSL).
+- **Biểu tượng trang web và xem trước màu**: Có thể bật tải biểu tượng cho liên kết, xem mẫu màu và chuyển đổi nhanh giữa HEX, RGB và HSL.
 - **Kéo & Thả (Drag & Drop)**: Hỗ trợ kéo thả trực tiếp clip vào text editor, IDE, browser, Figma hoặc các ứng dụng thiết kế.
 - **Hỗ trợ đa ngôn ngữ**: Hỗ trợ chuyển đổi trực tiếp giữa tiếng Anh (`en`), tiếng Việt (`vi`) hoặc theo System Default.
 - **Tùy biến giao diện (Appearance)**: Tùy chỉnh linh hoạt giữa System Default, Always Light và Always Dark.
@@ -94,7 +94,7 @@ Tính năng **Paste Queue** cho phép gom nhiều mục copy và dán tuần t�
 ## Bảo mật & Quyền riêng tư
 
 > [!IMPORTANT]
-> LibrePaste hoạt động 100% offline trên máy Mac của bạn. Tuyệt đối không có bất kỳ dữ liệu clipboard, metadata hay telemetry nào được gửi qua mạng.
+> Lịch sử clipboard được lưu trên máy Mac. Tính năng tải biểu tượng trang web mặc định tắt. Bạn có thể bật trong **Cài đặt → Quyền riêng tư** để tải biểu tượng từ địa chỉ gốc của trang. Yêu cầu chỉ dùng giao thức, tên máy chủ và cổng, đồng thời bỏ qua các clip được đánh dấu nhạy cảm. Nút **Kiểm tra bản cập nhật** chỉ kết nối với GitHub khi bạn bấm.
 
 - **Tự động nhận diện & Mask dữ liệu nhạy cảm**: Tự động phát hiện và mask các thông tin bí mật với nhiều chiến lược:
   - *Giữ phần đầu & cuối* (ví dụ: `sk-proj-••••••••••••3aB8`, `j••••e@example.com`)
@@ -119,9 +119,8 @@ Tính năng **Paste Queue** cho phép gom nhiều mục copy và dán tuần t�
 
 ### Yêu cầu môi trường
 
-- Xcode 15.0 trở lên
-- Swift 5.9 trở lên
-- macOS 14.0+ SDK
+- Xcode 27.2 cùng trình biên dịch Swift và macOS SDK đi kèm (đã kiểm chứng với bản build Release)
+- Ứng dụng hỗ trợ từ macOS 14.0
 
 ### Development Build
 

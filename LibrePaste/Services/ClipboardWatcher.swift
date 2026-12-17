@@ -130,8 +130,12 @@ public final class ClipboardWatcher {
         
         // Persist on background queue to keep Main Thread fluid
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-            let (savedRecord, isNew) = DatabaseManager.shared.upsertClip(clip)
+            let saved = DatabaseManager.shared.upsertClip(clip)
             DispatchQueue.main.async {
+                guard let (savedRecord, isNew) = saved else {
+                    if self?.lastHash == clip.hash { self?.lastHash = "" }
+                    return
+                }
                 self?.onClipAdded?(savedRecord, isNew)
                 if PasteQueueManager.shared.isCollectModeActive {
                     PasteQueueManager.shared.enqueue(clip: savedRecord)
@@ -270,7 +274,6 @@ public final class ClipboardWatcher {
             let type: ClipType
             if !trimmedText.isEmpty && isURL(trimmedText) {
                 type = .link
-                FaviconService.shared.prefetchFavicon(for: trimmedText)
             } else if hasRichFormatting(html) || rtf != nil {
                 type = .richtext
             } else {
@@ -328,9 +331,8 @@ public final class ClipboardWatcher {
         
         // Write file immediately to prevent race conditions when UI accesses it
         if !FileManager.default.fileExists(atPath: fileURL.path) {
-            if let encrypted = CryptoService.shared.encrypt(data: imageData) {
-                try? encrypted.write(to: fileURL)
-            }
+            guard let encrypted = CryptoService.shared.encrypt(data: imageData),
+                  (try? encrypted.write(to: fileURL, options: .atomic)) != nil else { return nil }
         }
         
         // Pre-populate RAM cache for instant 0ms rendering on clip cards

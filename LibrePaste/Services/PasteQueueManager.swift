@@ -103,103 +103,70 @@ public final class PasteQueueManager {
     }
     
     public func skip() {
-        guard !items.isEmpty else { return }
-        switch behavior {
-        case .removeAfterPaste:
-            switch order {
-            case .fifo:
-                items.removeFirst()
-            case .lifo:
-                items.removeLast()
-            }
-        case .cycle:
-            if items.count > 1 {
-                switch order {
-                case .fifo:
-                    let item = items.removeFirst()
-                    items.append(item)
-                case .lifo:
-                    let item = items.removeLast()
-                    items.insert(item, at: 0)
-                }
-            }
-        }
-        saveQueueToSettings()
-        
+        guard let nextItem = peekNext() else { return }
+        advance(itemID: nextItem.id, order: order, behavior: behavior)
         NSHapticFeedbackManager.defaultPerformer.perform(.alignment, performanceTime: .default)
-        
+
         if items.isEmpty && autoHideWhenEmpty {
             hideHUD()
         }
     }
-    
+
     public func pasteNext(targetAppBundleId: String? = nil, asPlainText: Bool = false, completion: (() -> Void)? = nil) {
         SecurityManager.shared.checkLockOnReveal()
-        if SecurityManager.shared.isLocked {
+        guard !SecurityManager.shared.isLocked, let nextItem = peekNext() else {
             NSSound.beep()
             completion?()
             return
         }
-        
-        guard let nextItem = peekNext() else {
-            NSSound.beep()
-            completion?()
-            return
-        }
-        
-        let clip = nextItem.clip
-        ClipboardWatcher.shared.markSelfWrite(hash: clip.hash)
-        
-        if asPlainText {
-            PasteSimulator.shared.writeClipAsPlainText(clip)
-        } else {
-            PasteSimulator.shared.writeClipToClipboard(clip)
-        }
-        
-        PasteSimulator.shared.playPasteSound()
-        
-        // Handle queue progression: remove or cycle/loop
-        switch behavior {
-        case .removeAfterPaste:
-            switch order {
-            case .fifo:
-                if !items.isEmpty { items.removeFirst() }
-            case .lifo:
-                if !items.isEmpty { items.removeLast() }
+
+        let order = order
+        let behavior = behavior
+        let frontmost = NSWorkspace.shared.frontmostApplication
+        let target = targetAppBundleId ?? (
+            frontmost?.processIdentifier == ProcessInfo.processInfo.processIdentifier
+                ? AppDelegate.shared?.store.lastActiveAppBundleId
+                : frontmost?.bundleIdentifier
+        )
+        PasteSimulator.shared.simulatePaste(targetAppBundleId: target) {
+            SecurityManager.shared.checkLockOnReveal()
+            guard !SecurityManager.shared.isLocked, self.items.contains(where: { $0.id == nextItem.id }) else {
+                return false
             }
-        case .cycle:
-            if items.count > 1 {
-                switch order {
-                case .fifo:
-                    let item = items.removeFirst()
-                    items.append(item)
-                case .lifo:
-                    let item = items.removeLast()
-                    items.insert(item, at: 0)
+            return PasteSimulator.shared.writeClipToClipboard(nextItem.clip, asPlainText: asPlainText)
+        } completion: { posted in
+            defer { completion?() }
+            guard posted else {
+                NSSound.beep()
+                return
+            }
+
+            self.advance(itemID: nextItem.id, order: order, behavior: behavior)
+            PasteSimulator.shared.playPasteSound()
+            NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .default)
+
+            if self.items.isEmpty && self.autoHideWhenEmpty {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                    if self.items.isEmpty && self.autoHideWhenEmpty { self.hideHUD() }
                 }
+            }
+        }
+    }
+
+    private func advance(itemID: UUID, order: PasteQueueOrder, behavior: PasteQueueBehavior) {
+        guard let index = items.firstIndex(where: { $0.id == itemID }) else { return }
+        let item = items.remove(at: index)
+        if behavior == .cycle {
+            switch order {
+            case .fifo: items.append(item)
+            case .lifo: items.insert(item, at: 0)
             }
         }
         saveQueueToSettings()
-        
-        NSHapticFeedbackManager.defaultPerformer.perform(.generic, performanceTime: .default)
-        
-        if items.isEmpty && autoHideWhenEmpty {
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in
-                guard let self = self else { return }
-                if self.items.isEmpty {
-                    self.hideHUD()
-                }
-            }
-        }
-        
-        let targetApp = targetAppBundleId ?? AppDelegate.shared?.store.lastActiveAppBundleId
-        PasteSimulator.shared.simulatePaste(targetAppBundleId: targetApp) {
-            completion?()
-        }
     }
-    
+
     // MARK: - Collect Mode
-    
+
     public func toggleCollectMode() {
         isCollectModeActive.toggle()
         if isCollectModeActive && !isHUDVisible {

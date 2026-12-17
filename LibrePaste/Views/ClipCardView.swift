@@ -285,7 +285,7 @@ public struct ClipCardView: View {
         VStack(alignment: .leading, spacing: 6) {
             if let url = clip.parsedLinkURL, let host = url.host {
                 HStack(spacing: 5) {
-                    FaviconImageView(urlString: clip.content, size: 13)
+                    FaviconImageView(urlString: clip.content, isSensitive: clip.isSensitive, size: 13)
                     Text(host)
                         .font(.system(size: 11, weight: .semibold))
                 }

@@ -13,136 +13,108 @@ public final class PasteSimulator {
     
     private init() {}
     
-    /// Write clip to pasteboard (with rich formatting / image / link)
-    public func writeClipToClipboard(_ clip: ClipRecord) {
-        let pasteboard = NSPasteboard.general
-        pasteboard.clearContents()
-        
+    private var isPasting = false
+
+    @discardableResult
+    public func writeClipToClipboard(_ clip: ClipRecord, asPlainText: Bool = false) -> Bool {
+        let item = NSPasteboardItem()
         switch clip.type {
         case .image:
-            if let imagePath = clip.imagePath {
-                if let data = ThumbnailManager.shared.loadDecryptedImageData(from: imagePath) {
-                    if let image = NSImage(data: data) {
-                        pasteboard.writeObjects([image])
-                    }
-                    let fileUrl = URL(fileURLWithPath: imagePath)
-                    let ext = fileUrl.pathExtension.lowercased()
-                    switch ext {
-                    case "png":
-                        pasteboard.setData(data, forType: .png)
-                    case "jpg", "jpeg":
-                        pasteboard.setData(data, forType: NSPasteboard.PasteboardType("public.jpeg"))
-                    case "gif":
-                        pasteboard.setData(data, forType: NSPasteboard.PasteboardType("com.compuserve.gif"))
-                    case "heic":
-                        pasteboard.setData(data, forType: NSPasteboard.PasteboardType("public.heic"))
-                    case "webp":
-                        pasteboard.setData(data, forType: NSPasteboard.PasteboardType("org.webmproject.webp"))
-                    default:
-                        pasteboard.setData(data, forType: .png)
-                    }
-                }
+            guard !asPlainText, let imagePath = clip.imagePath,
+                  let data = ThumbnailManager.shared.loadDecryptedImageData(from: imagePath) else { return false }
+
+            let type: NSPasteboard.PasteboardType
+            switch URL(fileURLWithPath: imagePath).pathExtension.lowercased() {
+            case "jpg", "jpeg": type = NSPasteboard.PasteboardType("public.jpeg")
+            case "gif": type = NSPasteboard.PasteboardType("com.compuserve.gif")
+            case "heic": type = NSPasteboard.PasteboardType("public.heic")
+            case "webp": type = NSPasteboard.PasteboardType("org.webmproject.webp")
+            default: type = .png
+            }
+            guard item.setData(data, forType: type) else { return false }
+            if let tiff = NSImage(data: data)?.tiffRepresentation {
+                item.setData(tiff, forType: .tiff)
             }
         case .richtext:
-            if let rtf = clip.rtf, let rtfData = rtf.data(using: .utf8) {
-                pasteboard.setData(rtfData, forType: .rtf)
+            let hasHTML = clip.content.contains("<") && clip.content.contains(">")
+            if !asPlainText {
+                if let rtf = clip.rtf { item.setData(Data(rtf.utf8), forType: .rtf) }
+                if hasHTML { item.setData(Data(clip.content.utf8), forType: .html) }
             }
-            if clip.content.contains("<") && clip.content.contains(">"),
-               let htmlData = clip.content.data(using: .utf8) {
-                pasteboard.setData(htmlData, forType: .html)
-            }
-            let plain: String
-            if clip.content.contains("<") && clip.content.contains(">") {
-                plain = clip.content.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
+            let text = hasHTML
+                ? clip.content.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
                     .trimmingCharacters(in: .whitespacesAndNewlines)
-            } else {
-                plain = clip.content
-            }
-            pasteboard.setString(plain, forType: .string)
+                : clip.content
+            guard item.setString(text, forType: .string) else { return false }
         case .link:
-            if let url = URL(string: clip.content) {
-                pasteboard.writeObjects([url as NSURL])
+            if !asPlainText, let url = URL(string: clip.content) {
+                item.setString(url.absoluteString, forType: .URL)
             }
-            pasteboard.setString(clip.content, forType: .string)
+            guard item.setString(clip.content, forType: .string) else { return false }
         case .text:
-            pasteboard.setString(clip.content, forType: .string)
+            guard item.setString(clip.content, forType: .string) else { return false }
         }
-    }
-    
-    /// Write clip as plain text only
-    public func writeClipAsPlainText(_ clip: ClipRecord) {
+
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
-        
-        if clip.type == .image {
+        guard pasteboard.writeObjects([item]) else { return false }
+        ClipboardWatcher.shared.markSelfWrite(hash: clip.hash)
+        return true
+    }
+
+    /// Reports whether the shortcut was posted to the intended app.
+    public func simulatePaste(
+        targetAppBundleId: String?,
+        preparePaste: @escaping () -> Bool,
+        completion: @escaping (Bool) -> Void
+    ) {
+        guard !isPasting else {
+            completion(false)
             return
         }
-        let plain: String
-        if clip.type == .richtext && clip.content.contains("<") && clip.content.contains(">") {
-            plain = clip.content.replacingOccurrences(of: "<[^>]+>", with: "", options: .regularExpression)
-                .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard Self.isAccessibilityGranted() else {
+            Self.requestAccessibilityPermissions()
+            completion(false)
+            return
+        }
+
+        let frontmostApp = NSWorkspace.shared.frontmostApplication
+        let target: NSRunningApplication?
+        if let bundleId = targetAppBundleId, bundleId != frontmostApp?.bundleIdentifier {
+            target = NSRunningApplication.runningApplications(withBundleIdentifier: bundleId).first
         } else {
-            plain = clip.content
+            target = frontmostApp
         }
-        pasteboard.setString(plain, forType: .string)
-    }
-    
-    /// Simulate Cmd+V keystroke into previous application
-    public func simulatePaste(targetAppBundleId: String? = nil, completion: (() -> Void)? = nil) {
-        // Find target application to activate
-        var appToActivate: NSRunningApplication? = nil
-        if let bundleId = targetAppBundleId {
-            appToActivate = NSRunningApplication.runningApplications(withBundleIdentifier: bundleId).first
+        guard let target, !target.isTerminated,
+              target.processIdentifier != ProcessInfo.processInfo.processIdentifier else {
+            completion(false)
+            return
         }
-        
-        // Fallback: If target app not found, pick the most recent regular application that is not LibrePaste
-        if appToActivate == nil {
-            appToActivate = NSWorkspace.shared.runningApplications.first {
-                $0.activationPolicy == .regular &&
-                $0.bundleIdentifier != Bundle.main.bundleIdentifier &&
-                !$0.isTerminated
-            }
-        }
-        
-        // Activate the target application
-        appToActivate?.activate(options: [.activateIgnoringOtherApps])
-        
-        // Delay to allow target window to focus before simulating keystroke
+
+        if !target.isActive { target.activate(options: []) }
+        isPasting = true
+
+        // Allow activation to complete, then verify focus before writing and posting.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
-            guard PasteSimulator.isAccessibilityGranted() else {
-                print("[PasteSimulator] Accessibility permission is NOT granted. Prompting user...")
-                PasteSimulator.requestAccessibilityPermissions()
-                completion?()
+            self.isPasting = false
+            guard NSWorkspace.shared.frontmostApplication?.processIdentifier == target.processIdentifier,
+                  Self.isAccessibilityGranted(),
+                  let source = CGEventSource(stateID: .combinedSessionState),
+                  let keyDown = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: true),
+                  let keyUp = CGEvent(keyboardEventSource: source, virtualKey: 9, keyDown: false),
+                  preparePaste() else {
+                completion(false)
                 return
             }
-            
-            // Key code for 'V' is 9 (kVK_ANSI_V)
-            let vKeyCode: CGKeyCode = 9
-            guard let source = CGEventSource(stateID: .combinedSessionState) else {
-                print("[PasteSimulator] Failed to create CGEventSource")
-                completion?()
-                return
-            }
-            
-            guard let keyDown = CGEvent(keyboardEventSource: source, virtualKey: vKeyCode, keyDown: true),
-                  let keyUp = CGEvent(keyboardEventSource: source, virtualKey: vKeyCode, keyDown: false) else {
-                print("[PasteSimulator] Failed to create CGEvent")
-                completion?()
-                return
-            }
-            
-            // Set Command modifier flags on both key down and key up
+
             keyDown.flags = .maskCommand
             keyUp.flags = .maskCommand
-            
             keyDown.post(tap: .cghidEventTap)
             keyUp.post(tap: .cghidEventTap)
-            
-            print("[PasteSimulator] Successfully simulated ⌘V into: \(appToActivate?.localizedName ?? "unknown")")
-            completion?()
+            completion(true)
         }
     }
-    
+
     /// Check if Accessibility permissions are granted without caching
     public static func isAccessibilityGranted() -> Bool {
         let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: false] as CFDictionary

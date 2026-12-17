@@ -667,7 +667,7 @@ public struct ClipboardView: View {
             Button(action: {
                 NotificationCenter.default.post(name: .hideFloatingPanel, object: nil)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
-                    PasteQueueManager.shared.pasteNext()
+                    PasteQueueManager.shared.pasteNext(targetAppBundleId: store.lastActiveAppBundleId)
                 }
             }) {
                 HStack(spacing: 5) {

@@ -363,7 +363,7 @@ public struct QuickLookPreviewView: View {
             QuickLookImageContent(imagePath: clip.imagePath, imageActualSize: imageActualSize)
             
         case .link:
-            QuickLookLinkContent(url: parsedURL, content: parsedURL?.absoluteString ?? clip.content)
+            QuickLookLinkContent(url: parsedURL, content: parsedURL?.absoluteString ?? clip.content, isSensitive: clip.isSensitive)
             
         case .richtext, .text:
             if clip.isSensitive && !isRevealed {
@@ -379,7 +379,7 @@ public struct QuickLookPreviewView: View {
                     QuickLookTextContent(text: plainTextContent)
                 }
             } else if isURL {
-                QuickLookLinkContent(url: parsedURL, content: parsedURL?.absoluteString ?? clip.content)
+                QuickLookLinkContent(url: parsedURL, content: parsedURL?.absoluteString ?? clip.content, isSensitive: clip.isSensitive)
             } else {
                 QuickLookTextContent(text: plainTextContent)
             }
@@ -614,6 +614,7 @@ private struct QuickLookJSONContent: View {
 private struct QuickLookLinkContent: View {
     let url: URL?
     let content: String
+    let isSensitive: Bool
     
     var body: some View {
         ScrollView {
@@ -625,7 +626,7 @@ private struct QuickLookLinkContent: View {
                             .fill(Color.green.opacity(0.12))
                             .frame(width: 56, height: 56)
                         
-                        FaviconImageView(urlString: content, size: 30, fallbackSystemImage: "globe")
+                        FaviconImageView(urlString: content, isSensitive: isSensitive, size: 30)
                             .foregroundStyle(.green)
                     }
                     .padding(.top, 6)

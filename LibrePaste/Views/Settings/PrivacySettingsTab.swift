@@ -12,6 +12,8 @@ import UniformTypeIdentifiers
 public struct PrivacySettingsTab: View {
     @Bindable public var store: ClipboardStore
     
+    @AppStorage(FaviconService.preferenceKey) private var loadWebsiteIcons = false
+
     @State private var ignorePasswords: Bool = true
     @State private var ignoreTransient: Bool = true
     @State private var ignoredApps: [[String: String]] = []
@@ -38,6 +40,20 @@ public struct PrivacySettingsTab: View {
     
     public var body: some View {
         Form {
+            Section(L10n.tr("Website Icons")) {
+                Toggle(isOn: $loadWebsiteIcons) {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(L10n.tr("Load website icons"))
+                        Text(L10n.tr("Contact websites to load icons for links in your history."))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .onChange(of: loadWebsiteIcons) { _, enabled in
+                    if !enabled { FaviconService.shared.cancelDownloads() }
+                }
+            }
+
             // 1. App Lock & Security
             Section(L10n.tr("App Lock & Security")) {
                 VStack(alignment: .leading, spacing: 10) {

@@ -234,7 +234,7 @@ public struct ClipCompactRowView: View {
             } else if clip.type == .link, let url = clip.parsedLinkURL, let host = url.host {
                 HStack(spacing: 5) {
                     HStack(spacing: 3.5) {
-                        FaviconImageView(urlString: clip.content, size: 11)
+                        FaviconImageView(urlString: clip.content, isSensitive: clip.isSensitive, size: 11)
                         Text(host)
                             .font(.system(size: 10, weight: .semibold))
                     }

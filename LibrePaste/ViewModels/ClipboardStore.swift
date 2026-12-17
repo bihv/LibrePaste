@@ -21,23 +21,17 @@ public final class ClipboardStore {
         PasteQueueManager.shared
     }
     
-    private var searchDebounceTask: Task<Void, Never>? = nil
+    private var searchTask: Task<Void, Never>?
     
     public var query: String = "" {
         didSet {
             let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmed.isEmpty {
-                searchDebounceTask?.cancel()
-                reloadClips()
-            } else {
-                searchDebounceTask?.cancel()
-                searchDebounceTask = Task { @MainActor in
-                    try? await Task.sleep(nanoseconds: 120_000_000) // 120ms debounce
-                    if !Task.isCancelled {
-                        self.reloadClips()
-                    }
-                }
+            guard trimmed != oldValue.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
+            if !trimmed.isEmpty {
+                clips = []
+                activeIndex = 0
             }
+            reloadClips(searchDelay: .milliseconds(120))
         }
     }
     
@@ -99,26 +93,43 @@ public final class ClipboardStore {
     }
     
     public func reloadClips() {
+        reloadClips(searchDelay: .zero)
+    }
+
+    private func reloadClips(searchDelay: Duration) {
+        searchTask?.cancel()
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         if !trimmed.isEmpty {
-            clips = DatabaseManager.shared.searchClips(query: trimmed)
-        } else if isQueueSelected {
-            clips = PasteQueueManager.shared.items.map(\.clip)
-        } else if let pinboardId = selectedPinboardId {
-            clips = DatabaseManager.shared.getClipsByPinboard(pinboardId: pinboardId)
-        } else {
-            clips = DatabaseManager.shared.listClips()
+            searchTask = Task { [weak self] in
+                if searchDelay > .zero {
+                    try? await Task.sleep(for: searchDelay)
+                }
+                guard !Task.isCancelled else { return }
+                let results = await DatabaseManager.shared.searchClips(query: trimmed)
+                guard !Task.isCancelled else { return }
+                self?.applyClips(results)
+            }
+            return
         }
-        
+
+        searchTask = nil
+        if isQueueSelected {
+            applyClips(PasteQueueManager.shared.items.map(\.clip))
+        } else if let pinboardId = selectedPinboardId {
+            applyClips(DatabaseManager.shared.getClipsByPinboard(pinboardId: pinboardId))
+        } else {
+            applyClips(DatabaseManager.shared.listClips())
+        }
+    }
+
+    private func applyClips(_ results: [ClipRecord]) {
+        clips = results
         if activeIndex >= filteredClips.count {
             activeIndex = max(0, filteredClips.count - 1)
         }
         
         let imagePaths = clips.compactMap { $0.type == .image ? $0.imagePath : nil }
         ThumbnailManager.shared.prefetchThumbnails(for: imagePaths)
-        
-        let linkUrls = clips.compactMap { $0.type == .link ? $0.content : nil }
-        FaviconService.shared.prefetchFavicons(for: linkUrls)
     }
     
     public func reloadPinboards() {
@@ -208,14 +219,12 @@ public final class ClipboardStore {
     // MARK: - Actions
     
     public func paste(clip: ClipRecord, asPlainText: Bool = false) {
-        ClipboardWatcher.shared.markSelfWrite(hash: clip.hash)
-        
-        if asPlainText {
-            PasteSimulator.shared.writeClipAsPlainText(clip)
-        } else {
-            PasteSimulator.shared.writeClipToClipboard(clip)
+        guard PasteSimulator.shared.writeClipToClipboard(clip, asPlainText: asPlainText) else {
+            NSSound.beep()
+            return
         }
-        
+        let changeCount = NSPasteboard.general.changeCount
+
         let hideAfterPaste = settings["hideAfterPaste"] ?? "true"
         if hideAfterPaste == "true" {
             NotificationCenter.default.post(name: .hideFloatingPanel, object: nil)
@@ -225,7 +234,11 @@ public final class ClipboardStore {
         
         let pasteTarget = settings["pasteTarget"] ?? "direct"
         if pasteTarget != "clipboard" {
-            PasteSimulator.shared.simulatePaste(targetAppBundleId: lastActiveAppBundleId)
+            PasteSimulator.shared.simulatePaste(targetAppBundleId: lastActiveAppBundleId) {
+                NSPasteboard.general.changeCount == changeCount
+            } completion: { posted in
+                if !posted { NSSound.beep() }
+            }
         }
     }
     

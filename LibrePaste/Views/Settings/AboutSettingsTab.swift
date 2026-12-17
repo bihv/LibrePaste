@@ -11,7 +11,9 @@ public struct AboutSettingsTab: View {
     public var store: ClipboardStore?
     
     @State private var isCheckingUpdate: Bool = false
-    @State private var updateMessage: String? = nil
+    @State private var updateMessage: String?
+    @State private var releaseURL: URL?
+    @State private var updateTask: Task<Void, Never>?
     
     public init(store: ClipboardStore? = nil) {
         self.store = store
@@ -60,7 +62,18 @@ public struct AboutSettingsTab: View {
             heroHeader
             
             // MARK: - Update Button
-            updateButton
+            VStack(spacing: 6) {
+                updateButton
+                if let updateMessage {
+                    Text(updateMessage)
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+                if let releaseURL {
+                    Link(L10n.tr("View Release"), destination: releaseURL)
+                        .font(.caption)
+                }
+            }
             
             // MARK: - Information & Links Card
             infoCard
@@ -73,6 +86,7 @@ public struct AboutSettingsTab: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(.horizontal, 36)
         .padding(.vertical, 20)
+        .onDisappear { updateTask?.cancel() }
     }
     
     // MARK: - View Components
@@ -129,7 +143,7 @@ public struct AboutSettingsTab: View {
                 } else {
                     Image(systemName: "arrow.triangle.2.circlepath")
                 }
-                Text(updateMessage ?? L10n.tr("Check for Updates..."))
+                Text(isCheckingUpdate ? L10n.tr("Checking...") : L10n.tr("Check for Updates..."))
             }
             .frame(minWidth: 160)
         }
@@ -238,19 +252,28 @@ public struct AboutSettingsTab: View {
     
     private func checkForUpdates() {
         isCheckingUpdate = true
-        updateMessage = L10n.tr("Checking...")
-        
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
-            isCheckingUpdate = false
-            updateMessage = L10n.tr("Latest version!")
-            
-            DispatchQueue.main.asyncAfter(deadline: .now() + 2.5) {
-                withAnimation {
-                    updateMessage = nil
+        updateMessage = nil
+        releaseURL = nil
+
+        updateTask = Task {
+            defer { isCheckingUpdate = false }
+            do {
+                let result = try await ReleaseUpdateService.check(currentVersion: appVersion)
+                guard !Task.isCancelled else { return }
+                switch result {
+                case .available(let version, let url):
+                    updateMessage = L10n.tr("Version %@ is available.", version)
+                    releaseURL = url
+                case .current:
+                    updateMessage = L10n.tr("Latest version!")
                 }
+            } catch {
+                guard !Task.isCancelled else { return }
+                updateMessage = L10n.tr("Unable to check for updates. Try again.")
             }
         }
     }
+
 }
 
 // Backwards compatibility alias

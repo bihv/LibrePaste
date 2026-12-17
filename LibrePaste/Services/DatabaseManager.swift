@@ -47,6 +47,7 @@ public final class DatabaseManager: @unchecked Sendable {
         if sqlite3_open_v2(dbPath.path, &db, SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE | SQLITE_OPEN_FULLMUTEX, nil) != SQLITE_OK {
             print("[DatabaseManager] Error opening database: \(String(cString: sqlite3_errmsg(db)))")
         } else {
+            sqlite3_busy_timeout(db, 1500)
             // Enable WAL mode
             _ = executeSimple("PRAGMA journal_mode = WAL;")
             _ = executeSimple("PRAGMA synchronous = NORMAL;")
@@ -98,20 +99,13 @@ public final class DatabaseManager: @unchecked Sendable {
         CREATE UNIQUE INDEX IF NOT EXISTS idx_clips_hash ON clips(hash);
         CREATE INDEX IF NOT EXISTS idx_clips_created ON clips(created_at DESC);
         CREATE INDEX IF NOT EXISTS idx_clips_pinboard ON clips(pinboard_id);
-        CREATE INDEX IF NOT EXISTS idx_clips_sensitive ON clips(is_sensitive);
         
         CREATE TABLE IF NOT EXISTS settings (
             key TEXT PRIMARY KEY,
             value TEXT NOT NULL
         );
         """
-        _ = executeSimple(createTablesSQL)
-        
-        // Auto-migrate schema for existing databases
-        _ = executeSimple("ALTER TABLE clips ADD COLUMN is_sensitive INTEGER NOT NULL DEFAULT 0;")
-        _ = executeSimple("ALTER TABLE clips ADD COLUMN sensitive_type TEXT;")
-        _ = executeSimple("ALTER TABLE clips ADD COLUMN custom_rule_name TEXT;")
-        _ = executeSimple("ALTER TABLE clips ADD COLUMN title TEXT;")
+        guard initializeSchema(createTablesSQL) else { return }
         
         // Default settings
         let defaults: [String: String] = [
@@ -149,56 +143,79 @@ public final class DatabaseManager: @unchecked Sendable {
         _ = executeSimple("UPDATE settings SET value = 'direct' WHERE key = 'pasteTarget' AND value = 'active';")
     }
     
+    private func initializeSchema(_ createTablesSQL: String) -> Bool {
+        guard executeSimple("BEGIN IMMEDIATE;") else { return false }
+        var committed = false
+        defer {
+            if !committed { _ = executeSimple("ROLLBACK;") }
+        }
+
+        guard executeSimple(createTablesSQL) else { return false }
+        var columns: Set<String> = []
+        var stmt: OpaquePointer?
+        guard sqlite3_prepare_v2(db, "PRAGMA table_info(clips);", -1, &stmt, nil) == SQLITE_OK else {
+            sqlite3_finalize(stmt)
+            return false
+        }
+        var status = sqlite3_step(stmt)
+        while status == SQLITE_ROW {
+            if let name = sqlite3_column_text(stmt, 1) { columns.insert(String(cString: name)) }
+            status = sqlite3_step(stmt)
+        }
+        sqlite3_finalize(stmt)
+        guard status == SQLITE_DONE else { return false }
+
+        let addedColumns = [
+            ("is_sensitive", "INTEGER NOT NULL DEFAULT 0"),
+            ("sensitive_type", "TEXT"),
+            ("custom_rule_name", "TEXT"),
+            ("title", "TEXT")
+        ]
+        for (name, definition) in addedColumns where !columns.contains(name) {
+            guard executeSimple("ALTER TABLE clips ADD COLUMN \(name) \(definition);") else { return false }
+        }
+
+        guard executeSimple("CREATE INDEX IF NOT EXISTS idx_clips_sensitive ON clips(is_sensitive);") else { return false }
+        committed = executeSimple("COMMIT;")
+        return committed
+    }
+
     // MARK: - Crypto & BLOB Binding Helpers
     
     private let SQLITE_TRANSIENT = unsafeBitCast(-1, to: sqlite3_destructor_type.self)
-    
-    private func bindEncryptedBlob(stmt: OpaquePointer?, index: Int32, text: String?) {
-        guard let text = text, !text.isEmpty else {
-            sqlite3_bind_null(stmt, index)
-            return
+
+    private func bindEncryptedBlob(stmt: OpaquePointer?, index: Int32, text: String?, required: Bool = false) -> Bool {
+        guard let text, !text.isEmpty else {
+            let status = required ? sqlite3_bind_zeroblob(stmt, index, 0) : sqlite3_bind_null(stmt, index)
+            return status == SQLITE_OK
         }
-        if let encryptedData = CryptoService.shared.encryptString(text) {
-            _ = encryptedData.withUnsafeBytes { rawBuffer in
-                sqlite3_bind_blob(stmt, index, rawBuffer.baseAddress, Int32(rawBuffer.count), SQLITE_TRANSIENT)
-            }
-        } else {
-            sqlite3_bind_null(stmt, index)
-        }
+        guard let encryptedData = CryptoService.shared.encryptString(text) else { return false }
+        return encryptedData.withUnsafeBytes { rawBuffer in
+            sqlite3_bind_blob(stmt, index, rawBuffer.baseAddress, Int32(rawBuffer.count), SQLITE_TRANSIENT)
+        } == SQLITE_OK
     }
     
-    private func bindEncryptedRequiredBlob(stmt: OpaquePointer?, index: Int32, text: String) {
-        if let encryptedData = CryptoService.shared.encryptString(text) {
-            _ = encryptedData.withUnsafeBytes { rawBuffer in
-                sqlite3_bind_blob(stmt, index, rawBuffer.baseAddress, Int32(rawBuffer.count), SQLITE_TRANSIENT)
-            }
-        } else {
-            sqlite3_bind_blob(stmt, index, nil, 0, SQLITE_TRANSIENT)
-        }
-    }
-    
-    private func extractData(from stmt: OpaquePointer, column: Int32) -> Data? {
+    private nonisolated func extractData(from stmt: OpaquePointer, column: Int32) -> Data? {
         guard sqlite3_column_type(stmt, column) != SQLITE_NULL else { return nil }
-        if let bytes = sqlite3_column_blob(stmt, column) {
-            let count = sqlite3_column_bytes(stmt, column)
-            return Data(bytes: bytes, count: Int(count))
-        }
-        return nil
+        let count = sqlite3_column_bytes(stmt, column)
+        if count == 0 { return Data() }
+        guard let bytes = sqlite3_column_blob(stmt, column) else { return nil }
+        return Data(bytes: bytes, count: Int(count))
     }
     
-    private func extractDecryptedString(from stmt: OpaquePointer, column: Int32) -> String {
-        guard let data = extractData(from: stmt, column: column) else { return "" }
-        return CryptoService.shared.decryptString(from: data) ?? ""
-    }
-    
-    private func extractDecryptedOptionalString(from stmt: OpaquePointer, column: Int32) -> String? {
+    private nonisolated func extractDecryptedString(from stmt: OpaquePointer, column: Int32) -> String? {
+        let storageType = sqlite3_column_type(stmt, column)
         guard let data = extractData(from: stmt, column: column) else { return nil }
+        // Versions before history encryption stored these columns as SQLite TEXT.
+        if storageType == SQLITE_TEXT {
+            return String(data: data, encoding: .utf8)
+        }
         return CryptoService.shared.decryptString(from: data)
     }
     
     // MARK: - Clips Operations
     
-    public func upsertClip(_ clip: ClipRecord) -> (record: ClipRecord, isNew: Bool) {
+    public func upsertClip(_ clip: ClipRecord) -> (record: ClipRecord, isNew: Bool)? {
         return queue.sync {
             let now = Date().timeIntervalSince1970 * 1000
             
@@ -218,7 +235,12 @@ public final class DatabaseManager: @unchecked Sendable {
             if var existing = existing {
                 let updateSQL = "UPDATE clips SET created_at = ?, source_name = ?, source_icon = ?, is_sensitive = ?, sensitive_type = ?, custom_rule_name = ? WHERE id = ?;"
                 var updateStmt: OpaquePointer?
-                if sqlite3_prepare_v2(db, updateSQL, -1, &updateStmt, nil) == SQLITE_OK {
+                guard sqlite3_prepare_v2(db, updateSQL, -1, &updateStmt, nil) == SQLITE_OK else {
+                    sqlite3_finalize(updateStmt)
+                    return nil
+                }
+                do {
+                    defer { sqlite3_finalize(updateStmt) }
                     sqlite3_bind_double(updateStmt, 1, now)
                     if let src = clip.sourceName {
                         sqlite3_bind_text(updateStmt, 2, (src as NSString).utf8String, -1, nil)
@@ -242,9 +264,8 @@ public final class DatabaseManager: @unchecked Sendable {
                         sqlite3_bind_null(updateStmt, 6)
                     }
                     sqlite3_bind_int64(updateStmt, 7, existing.id)
-                    sqlite3_step(updateStmt)
+                    guard sqlite3_step(updateStmt) == SQLITE_DONE else { return nil }
                 }
-                sqlite3_finalize(updateStmt)
                 
                 existing.createdAt = now
                 existing.sourceName = clip.sourceName
@@ -265,14 +286,17 @@ public final class DatabaseManager: @unchecked Sendable {
             
             if sqlite3_prepare_v2(db, insertSQL, -1, &insertStmt, nil) == SQLITE_OK {
                 sqlite3_bind_text(insertStmt, 1, (clip.type.rawValue as NSString).utf8String, -1, nil)
-                bindEncryptedRequiredBlob(stmt: insertStmt, index: 2, text: clip.content)
-                bindEncryptedBlob(stmt: insertStmt, index: 3, text: clip.rtf)
+                guard bindEncryptedBlob(stmt: insertStmt, index: 2, text: clip.content, required: true),
+                      bindEncryptedBlob(stmt: insertStmt, index: 3, text: clip.rtf),
+                      bindEncryptedBlob(stmt: insertStmt, index: 5, text: clip.preview, required: true) else {
+                    sqlite3_finalize(insertStmt)
+                    return nil
+                }
                 if let path = clip.imagePath {
                     sqlite3_bind_text(insertStmt, 4, (path as NSString).utf8String, -1, nil)
                 } else {
                     sqlite3_bind_null(insertStmt, 4)
                 }
-                bindEncryptedRequiredBlob(stmt: insertStmt, index: 5, text: clip.preview)
                 sqlite3_bind_text(insertStmt, 6, (clip.hash as NSString).utf8String, -1, nil)
                 sqlite3_bind_double(insertStmt, 7, now)
                 if let src = clip.sourceName {
@@ -312,6 +336,7 @@ public final class DatabaseManager: @unchecked Sendable {
                 }
             }
             sqlite3_finalize(insertStmt)
+            guard newId > 0 else { return nil }
             
             pruneOldInternal()
             
@@ -341,37 +366,52 @@ public final class DatabaseManager: @unchecked Sendable {
         }
     }
     
-    public func searchClips(query: String, limit: Int = 200) -> [ClipRecord] {
-        return queue.sync {
-            let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
-            guard !trimmed.isEmpty else { return [] }
-            
-            let sql = """
-            SELECT id, type, content, rtf, image_path, preview, hash, pinned, created_at, source_name, source_icon, pinboard_id, is_sensitive, sensitive_type, custom_rule_name, title
-            FROM clips
-            ORDER BY pinned DESC, created_at DESC;
-            """
-            var stmt: OpaquePointer?
-            var result: [ClipRecord] = []
-            
-            if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK, let stmt = stmt {
-                while sqlite3_step(stmt) == SQLITE_ROW {
-                    if let clip = extractClip(from: stmt) {
-                        if (clip.title?.localizedStandardContains(trimmed) == true) ||
-                           clip.content.localizedStandardContains(trimmed) ||
-                           clip.preview.localizedStandardContains(trimmed) ||
-                           (clip.sourceName?.localizedStandardContains(trimmed) == true) {
-                            result.append(clip)
-                            if result.count >= limit {
-                                break
-                            }
-                        }
-                    }
-                }
-            }
-            sqlite3_finalize(stmt)
-            return result
+    public func searchClips(query: String, limit: Int = 200) async -> [ClipRecord] {
+        let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, limit > 0, !Task.isCancelled else { return [] }
+
+        let worker = Task.detached(priority: .userInitiated) {
+            self.searchInHistory(for: trimmed, limit: limit)
         }
+        return await withTaskCancellationHandler {
+            await worker.value
+        } onCancel: {
+            worker.cancel()
+        }
+    }
+
+    private nonisolated func searchInHistory(for query: String, limit: Int) -> [ClipRecord] {
+        guard !Task.isCancelled else { return [] }
+        var reader: OpaquePointer?
+        defer { sqlite3_close(reader) }
+        // Use a separate read connection so searching does not block clipboard writes or UI queries.
+        guard sqlite3_open_v2(dbPath.path, &reader, SQLITE_OPEN_READONLY, nil) == SQLITE_OK else { return [] }
+        sqlite3_busy_timeout(reader, 500)
+
+        let sql = """
+        SELECT id, type, content, rtf, image_path, preview, hash, pinned, created_at, source_name, source_icon, pinboard_id, is_sensitive, sensitive_type, custom_rule_name, title
+        FROM clips
+        ORDER BY pinned DESC, created_at DESC;
+        """
+        var queryStatement: OpaquePointer?
+        defer { sqlite3_finalize(queryStatement) }
+        guard sqlite3_prepare_v2(reader, sql, -1, &queryStatement, nil) == SQLITE_OK,
+              let stmt = queryStatement else { return [] }
+
+        var matches: [ClipRecord] = []
+        while !Task.isCancelled, sqlite3_step(stmt) == SQLITE_ROW {
+            let title = sqlite3_column_text(stmt, 15).map { String(cString: $0) }
+            let source = sqlite3_column_text(stmt, 9).map { String(cString: $0) }
+            if title?.localizedStandardContains(query) == true ||
+                source?.localizedStandardContains(query) == true ||
+                extractDecryptedString(from: stmt, column: 2)?.localizedStandardContains(query) == true ||
+                extractDecryptedString(from: stmt, column: 5)?.localizedStandardContains(query) == true,
+               let clip = extractClip(from: stmt) {
+                matches.append(clip)
+                if matches.count == limit { break }
+            }
+        }
+        return matches
     }
     
     public func getClip(id: Int64) -> ClipRecord? {
@@ -477,9 +517,12 @@ public final class DatabaseManager: @unchecked Sendable {
             let sql = "UPDATE clips SET content = ?, preview = ?, rtf = ?, hash = ?, is_sensitive = ?, sensitive_type = ?, custom_rule_name = ?, title = ? WHERE id = ?;"
             var stmt: OpaquePointer?
             if sqlite3_prepare_v2(db, sql, -1, &stmt, nil) == SQLITE_OK {
-                bindEncryptedRequiredBlob(stmt: stmt, index: 1, text: content)
-                bindEncryptedRequiredBlob(stmt: stmt, index: 2, text: effectivePreview)
-                bindEncryptedBlob(stmt: stmt, index: 3, text: rtf)
+                guard bindEncryptedBlob(stmt: stmt, index: 1, text: content, required: true),
+                      bindEncryptedBlob(stmt: stmt, index: 2, text: effectivePreview, required: true),
+                      bindEncryptedBlob(stmt: stmt, index: 3, text: rtf) else {
+                    sqlite3_finalize(stmt)
+                    return nil
+                }
                 sqlite3_bind_text(stmt, 4, (newHash as NSString).utf8String, -1, nil)
                 sqlite3_bind_int(stmt, 5, isSensitive ? 1 : 0)
                 if let sType = sensitiveType?.rawValue {
@@ -504,9 +547,13 @@ public final class DatabaseManager: @unchecked Sendable {
                     let fallbackSql = "UPDATE clips SET content = ?, preview = ?, rtf = ?, is_sensitive = ?, sensitive_type = ?, custom_rule_name = ?, title = ? WHERE id = ?;"
                     var fallbackStmt: OpaquePointer?
                     if sqlite3_prepare_v2(db, fallbackSql, -1, &fallbackStmt, nil) == SQLITE_OK {
-                        bindEncryptedRequiredBlob(stmt: fallbackStmt, index: 1, text: content)
-                        bindEncryptedRequiredBlob(stmt: fallbackStmt, index: 2, text: effectivePreview)
-                        bindEncryptedBlob(stmt: fallbackStmt, index: 3, text: rtf)
+                        guard bindEncryptedBlob(stmt: fallbackStmt, index: 1, text: content, required: true),
+                              bindEncryptedBlob(stmt: fallbackStmt, index: 2, text: effectivePreview, required: true),
+                              bindEncryptedBlob(stmt: fallbackStmt, index: 3, text: rtf) else {
+                            sqlite3_finalize(fallbackStmt)
+                            sqlite3_finalize(stmt)
+                            return nil
+                        }
                         sqlite3_bind_int(fallbackStmt, 4, isSensitive ? 1 : 0)
                         if let sType = sensitiveType?.rawValue {
                             sqlite3_bind_text(fallbackStmt, 5, (sType as NSString).utf8String, -1, nil)
@@ -973,7 +1020,7 @@ public final class DatabaseManager: @unchecked Sendable {
     
     // MARK: - Row Extraction Helper
     
-    private func extractClip(from stmt: OpaquePointer) -> ClipRecord? {
+    private nonisolated func extractClip(from stmt: OpaquePointer) -> ClipRecord? {
         let id = sqlite3_column_int64(stmt, 0)
         guard let typePtr = sqlite3_column_text(stmt, 1),
               let hashPtr = sqlite3_column_text(stmt, 6) else {
@@ -982,10 +1029,10 @@ public final class DatabaseManager: @unchecked Sendable {
         
         let typeRaw = String(cString: typePtr)
         let type = ClipType(rawValue: typeRaw) ?? .text
-        let content = extractDecryptedString(from: stmt, column: 2)
-        let preview = extractDecryptedString(from: stmt, column: 5)
+        guard let content = extractDecryptedString(from: stmt, column: 2),
+              let preview = extractDecryptedString(from: stmt, column: 5) else { return nil }
         let hash = String(cString: hashPtr)
-        let rtf = extractDecryptedOptionalString(from: stmt, column: 3)
+        let rtf = extractDecryptedString(from: stmt, column: 3)
         
         var imagePath: String?
         if sqlite3_column_type(stmt, 4) != SQLITE_NULL, let ptr = sqlite3_column_text(stmt, 4) {

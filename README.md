@@ -6,7 +6,7 @@
   *A fast, native, and subscription-free clipboard history manager for macOS.*
 
   [![macOS 14.0+](https://img.shields.io/badge/macOS-14.0%2B%20Sonoma%20%7C%20Sequoia-black?style=flat-square&logo=apple)](https://www.apple.com/macos/)
-  [![Swift 5.9+](https://img.shields.io/badge/Swift-5.9%2B-orange?style=flat-square&logo=swift)](https://swift.org)
+  [![Swift](https://img.shields.io/badge/Swift-orange?style=flat-square&logo=swift)](https://swift.org)
   [![Universal Binary](https://img.shields.io/badge/Architecture-Universal%20(Apple%20Silicon%20%7C%20Intel)-blue?style=flat-square)](https://github.com/bihv/LibrePaste)
   [![Languages](https://img.shields.io/badge/Languages-EN%20%7C%20VI-teal?style=flat-square)](LibrePaste/Resources/Localizable.xcstrings)
   [![License: MIT](https://img.shields.io/badge/License-MIT-green?style=flat-square)](LICENSE)
@@ -33,7 +33,7 @@
 - **Rich Text & WYSIWYG Editor**: Built-in editor supporting plain text, styled RTF, sanitized HTML editing, and JSON formatting/validation.
 - **Instant Quick Look**: Press <kbd>Space</kbd> or <kbd>P</kbd> to inspect full-resolution media, structured JSON trees, color hex swatches, URL favicon previews, and word/character analytics.
 - **Smart Pinboards & Clip Renaming**: Pin favorite clippings, assign custom clip names/aliases (<kbd>R</kbd>), organize items into custom-colored boards, and filter by type (Text, Link, Image, Code, Color).
-- **Automatic Favicon & Color Previews**: High-resolution favicon fetching and caching for web links, along with real-time color badge swatches and format conversions (HEX, RGB, HSL).
+- **Website Icons & Color Previews**: Optional website icons for web links, plus color swatches and format conversions (HEX, RGB, HSL).
 - **Drag & Drop Integration**: Drag clippings directly into text editors, IDEs, browsers, Figma, or design tools with rich native data representations.
 - **Multi-Language Support**: Full internationalization with runtime switching between English (`en`) and Vietnamese (`vi`), alongside System Default.
 - **App Appearance Controls**: Seamlessly toggle between System Default, Always Light, and Always Dark appearance modes.
@@ -94,7 +94,7 @@ The **Paste Queue** enables multi-item clipboard collection and sequential pasti
 ## Security & Privacy
 
 > [!IMPORTANT]
-> LibrePaste operates 100% locally and offline on your Mac. No clipboard data, metadata, or telemetry is ever transmitted over the network.
+> Clipboard history stays on your Mac. Website icons are off by default. You can enable them in **Settings → Privacy** to request icons from the site's scheme, host, and port. Requests leave out the copied URL's path, query, and fragment and skip clips marked sensitive. **Check for Updates** contacts GitHub only when you click it.
 
 - **Sensitive Data Detection**: Automated identification and multi-occurrence masking of secrets with customizable masking strategies:
   - *Keep Prefix & Suffix* (e.g., `sk-proj-••••••••••••3aB8`, `j••••e@example.com`)
@@ -119,9 +119,8 @@ The **Paste Queue** enables multi-item clipboard collection and sequential pasti
 
 ### Prerequisites
 
-- Xcode 15.0 or later
-- Swift 5.9 or later
-- macOS 14.0+ SDK
+- Xcode 27.2 with its bundled Swift compiler and macOS SDK (verified for the Release build)
+- The app's macOS deployment target is 14.0
 
 ### Development Build
 

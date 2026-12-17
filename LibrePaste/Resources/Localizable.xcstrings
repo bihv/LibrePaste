@@ -2093,6 +2093,23 @@
         }
       }
     },
+    "Contact websites to load icons for links in your history." : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Contact websites to load icons for links in your history."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Kết nối với các trang web để tải biểu tượng cho liên kết trong lịch sử."
+          }
+        }
+      }
+    },
     "Content is masked to prevent visual exposure. Press Space or click Reveal." : {
       "extractionState" : "stale",
       "localizations" : {
@@ -3925,6 +3942,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Hộp cát thử nghiệm trực tiếp"
+          }
+        }
+      }
+    },
+    "Load website icons" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Load website icons"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Tải biểu tượng trang web"
           }
         }
       }
@@ -6768,6 +6802,23 @@
         }
       }
     },
+    "Unable to check for updates. Try again." : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Unable to check for updates. Try again."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Không thể kiểm tra bản cập nhật. Hãy thử lại."
+          }
+        }
+      }
+    },
     "Underline (⌘U)" : {
       "extractionState" : "stale",
       "localizations" : {
@@ -6989,6 +7040,23 @@
         }
       }
     },
+    "Version %@ is available." : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Version %@ is available."
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Đã có phiên bản %@."
+          }
+        }
+      }
+    },
     "Vertical Compact List" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -7019,6 +7087,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Xem ảnh ở kích thước thực 100%"
+          }
+        }
+      }
+    },
+    "View Release" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "View Release"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Xem bản phát hành"
           }
         }
       }
@@ -7070,6 +7155,23 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Dải thẻ trực quan kèm biểu ngữ xem trước đầy đủ"
+          }
+        }
+      }
+    },
+    "Website Icons" : {
+      "extractionState" : "stale",
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Website Icons"
+          }
+        },
+        "vi" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Biểu tượng trang web"
           }
         }
       }
